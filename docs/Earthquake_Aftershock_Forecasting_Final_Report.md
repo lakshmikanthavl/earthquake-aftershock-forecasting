@@ -15,60 +15,60 @@
 
 ## 2. Abstract
 
-Machine learning models for spatial aftershock forecasting can appear artificially accurate when post-mainshock information leaks into prediction-time features or when evaluation splits fail to respect earthquake-level and temporal boundaries. In this project, we audit and redesign an existing 118-earthquake aftershock forecasting prototype while strictly retaining the original 118-event dataset (`data/events.csv` and `data/raw/`). We eliminate future-strike leakage, isolate strictly prediction-time ($T_0$) features, separate 30-day future aftershock records exclusively for target labeling, and implement a reproducible pipeline in Python featuring a chronological holdout (`89` training events `2000–2016` / `29` test events `2016–2024`), a secondary 5-fold event-grouped cross-validation, an Isotropic Radial Baseline, an ETAS-inspired spatial benchmark, and an L2-regularized logistic regression classifier calibrated via event-aware out-of-fold Platt scaling. On the chronological test set (`46,400` grid cells), the Isotropic Radial Baseline achieves `0.3341` PR-AUC (`0.8497` ROC-AUC, `0.04300` Brier), the ETAS-inspired spatial benchmark achieves `0.3326` PR-AUC (`0.8459` ROC-AUC, `0.04368` Brier), and the calibrated ML model achieves `0.2988` PR-AUC (`0.8155` ROC-AUC, `0.04441` Brier), with all three models capturing ~69% of in-grid aftershocks in the top 10% highest-probability cells. We serialize the fitted ML model to JSON, verify exact numerical reconstruction, and build a decoupled Streamlit dashboard (`src/app_v2.py`) while preserving all original prototype files.
+Machine learning models for aftershock forecasting can show inflated accuracy if post-mainshock information leaks into input features or if cells from the same earthquake appear in both training and test sets. In this project, we audit and improve an existing 118-earthquake aftershock forecasting prototype while keeping the exact same 118-event dataset (`data/events.csv` and `data/raw/`). We remove future-strike leakage, build 20 prediction-time ($T_0$) features, and keep future 30-day aftershock records strictly for ground-truth labels. We evaluate three models on a chronological holdout (`89` training events from `2000–2016` and `29` test events from `2016–2024`) as well as a 5-fold event-grouped cross-validation: an Isotropic Radial Baseline, an ETAS-inspired spatial benchmark, and an L2-regularized logistic regression model calibrated with 3-fold out-of-fold Platt scaling. On the chronological test set (`46,400` grid cells), the Isotropic Radial Baseline achieves `0.3341` PR-AUC (`0.8497` ROC-AUC, `0.04300` Brier), the ETAS-inspired spatial benchmark achieves `0.3326` PR-AUC (`0.8459` ROC-AUC, `0.04368` Brier), and the calibrated ML model achieves `0.2988` PR-AUC (`0.8155` ROC-AUC, `0.04441` Brier). All three models capture roughly 69% of in-grid aftershocks in the top 10% highest-probability cells. Finally, we save the fitted ML model to JSON, verify exact prediction reconstruction, and build a Streamlit dashboard (`src/app_v2.py`) without modifying the original prototype.
 
 ---
 
 ## 3. Introduction
 
-Large earthquakes ($M \ge 7.0$) frequently trigger damaging aftershock sequences over the days and weeks following the mainshock. Forecasting *where* aftershocks are most likely to occur within a local spatial grid around the epicenter is a central problem in statistical seismology and hazard communication. While classical geophysical models rely on empirical scaling laws and spatial triggering kernels, machine learning (ML) approaches attempt to learn spatial probability maps from historical catalogs. However, ML pipelines must obey strict causality: only information available at the mainshock origin time ($T_0$) may be used as model inputs, and evaluation must test generalization to unseen future earthquakes.
+Major earthquakes ($M \ge 7.0$) are typically followed by aftershocks that can continue for weeks and cause additional damage. Forecasting which areas around a mainshock epicenter are most likely to experience aftershocks is a common problem in statistical seismology. Classical approaches use empirical distance-decay laws and triggering kernels, while machine learning (ML) models try to learn spatial probability patterns from historical catalogs. For a forecast to be valid in practice, the model can only use information available at the mainshock origin time ($T_0$) and must be tested on unseen future earthquakes.
 
 ---
 
 ## 4. Problem Statement
 
-The original project prototype reported an average ROC-AUC of `0.8806` across 118 earthquakes, but a scientific audit revealed critical methodological flaws:
+The original prototype reported an average ROC-AUC of `0.8806` across 118 earthquakes, but inspecting the code revealed four methodological problems:
 1. **Future-strike leakage:** Fault strike was estimated via PCA on the *future 30-day aftershock cloud* and used to orient input stress-proxy features.
-2. **Selection bias:** Mainshocks were retained only if they produced at least `20` recorded M4.0+ aftershocks (`12` `M7.0+` candidates with `2–18` aftershocks were excluded).
-3. **Uncalibrated scores & overwritten features:** `train.py` downsampled training negatives (`1:3`) without probability calibration, compared against a signed baseline score (`[-2, 2]`), and overwrote `data/processed/*.csv` with prediction columns.
+2. **Selection bias:** Candidate earthquakes were kept only if they had at least `20` recorded M4.0+ aftershocks (`12` `M7.0+` candidates with `2–18` aftershocks were excluded).
+3. **Uncalibrated scores & overwritten features:** `train.py` downsampled negative cells (`1:3`) without probability calibration, compared against a signed baseline score (`[-2, 2]`), and overwrote `data/processed/*.csv` with prediction columns.
 4. **Non-chronological evaluation:** Only 5-fold `GroupKFold` was used, without testing forward-in-time generalization.
 
-The problem addressed in this project is to **redesign and validate a scientifically sound, reproducible, leak-free forecasting system using the exact same 118 earthquakes**.
+Our task is to **fix these methodology issues and build a reproducible, leak-free forecasting pipeline and dashboard using the exact same 118 earthquakes**.
 
 ---
 
 ## 5. Objectives and Scope
 
 ### Objectives
-1. Audit and preserve the fixed 118-earthquake dataset (`data/events.csv`, `data/raw/`) without downloading new events or modifying original files.
-2. Construct strictly $T_0$-available input features and separate future 30-day aftershock counts/labels.
-3. Design an event-grouped chronological validation split (`89` train / `29` test) plus secondary 5-fold event-grouped CV.
-4. Implement and fairly compare an Isotropic Radial Baseline, an ETAS-inspired spatial benchmark, and a calibrated ML classifier using proper scoring rules (PR-AUC, Brier score, Log Loss), ROC-AUC, and spatial hit rates.
-5. Serialize the fitted ML model for zero-retraining reproducibility and build a modular Streamlit dashboard (`src/app_v2.py`).
+1. Inspect and preserve the fixed 118-earthquake dataset (`data/events.csv`, `data/raw/`) without downloading new events or modifying original files.
+2. Build prediction-time ($T_0$) features and separate future 30-day aftershock counts and binary labels.
+3. Evaluate models on a chronological split (`89` train / `29` test) plus a secondary 5-fold event-grouped CV.
+4. Compare an Isotropic Radial Baseline, an ETAS-inspired spatial benchmark, and a calibrated ML classifier using PR-AUC, ROC-AUC, Brier score, Log Loss, and spatial hit rates.
+5. Serialize the fitted ML model to JSON and build a Streamlit dashboard (`src/app_v2.py`).
 
 ### Scope
-- **In scope:** Spatial binary occurrence forecasting ($P(\text{aftershock count} \ge 1)$) over 30 days on a $40 \times 40$ grid around each of the 118 mainshocks.
-- **Out of scope:** Operational real-time alerting, downloading external focal-mechanism/depth catalogs, or full space-time ETAS background modeling.
+- **In scope:** 30-day spatial occurrence probability ($P(\text{aftershock count} \ge 1)$) on a $40 \times 40$ grid around each of the 118 mainshocks.
+- **Out of scope:** Operational earthquake warning, downloading external focal-mechanism/depth catalogs, or full space-time ETAS background modeling.
 
 ---
 
 ## 6. Existing Prototype and Its Limitations
 
-Inspection of `config.py`, `data.py`, `features.py`, `train.py`, `data/meta.json`, and `data/summary.json` established:
+Inspecting `config.py`, `data.py`, `features.py`, `train.py`, `data/meta.json`, and `data/summary.json` showed:
 - `data/raw/` contains `130` CSV files, of which `118` are in `data/events.csv` and `12` (`2–18` aftershocks) were excluded by `MIN_AFTERSHOCKS = 20`.
 - `features.py` called `estimate_strike(ax, ay)` on future 30-day aftershocks to compute `f1, f2, f3, u, v`.
-- `train.py` overwrote `data/processed/<id>.csv` with `['x', 'y', 'label', 'nn', 'base']`, erasing input features and storing raw `f1` scores (`[-2, 2]`, `94,400` negative values) in `base`.
+- `train.py` overwrote `data/processed/<id>.csv` with `['x', 'y', 'label', 'nn', 'base']`, removing input features and storing raw `f1` scores (`[-2, 2]`, `94,400` negative values) in `base`.
 - `summary.json` reported `auc_nn = 0.8806` and `auc_base = 0.5073`, which reflected future-strike leakage and uncalibrated scores rather than true $T_0$ forecasting skill.
 
 ---
 
 ## 7. Proposed System and Improvements
 
-The improved system (`src/` and `data_v2/`) isolates all new code and outputs from the original prototype:
-- **Immutable provenance:** `data_v2/raw/` holds SHA-256-verified copies of `events.csv` and the 118 selected raw CSVs.
-- **Leak-free features:** Eliminates future strike and uses 20 strictly $T_0$-available isotropic, magnitude, and coordinate features.
-- **Clean data separation:** `data_v2/processed/` stores features and labels immutably; predictions and reports are written separately to `data_v2/reports/`.
-- **Proper calibration & metrics:** Trains on unmodified class distributions (with training-only balanced weights and 3-fold OOF Platt scaling) and evaluates using PR-AUC, ROC-AUC, Brier score, Log Loss, and spatial Hit@5%/10%/20%.
+The improved pipeline (`src/` and `data_v2/`) keeps all new code and outputs separate from the original prototype:
+- **Preserved source data:** `data_v2/raw/` holds SHA-256-verified copies of `events.csv` and the 118 selected raw CSVs.
+- **Leak-free features:** Removes future strike and uses 20 $T_0$-available isotropic, magnitude, and coordinate features.
+- **Clean data separation:** `data_v2/processed/` stores features and labels without being overwritten; predictions and reports are saved under `data_v2/reports/`.
+- **Calibration & proper metrics:** Trains on unmodified class distributions (with training-only balanced weights and 3-fold OOF Platt scaling) and evaluates with PR-AUC, ROC-AUC, Brier score, Log Loss, and spatial Hit@5%/10%/20%.
 
 ---
 
@@ -99,11 +99,11 @@ Implemented in `src/prepare_data.py` and `src/features_t0.py`:
 
 ## 10. $T_0$-Only Feature Engineering
 
-All 20 features in `ML_FEATURE_NAMES` (`src/train_ml.py`) depend strictly on mainshock parameters known at $T_0$:
+All 20 features in `ML_FEATURE_NAMES` (`src/train_ml.py`) use only mainshock parameters known at $T_0$:
 - **14 Base $T_0$ Columns (`BASE_T0_COLS`):** `x`, `y`, `r_km`, `r_norm`, `log_r_norm`, `inv_r2`, `inv_r3`, `mag`, `length_km`, `extent_km`, `cell_area_km2`, `lat0`, `lon0`, `abs_lat`.
 - **6 Derived $T_0$ Interactions (`INTERACTION_FEATURE_NAMES`):** `r_norm_sq`, `log_r_norm_sq`, `mag_x_log_r_norm`, `mag_x_inv_r2`, `abs_lat_x_log_r_norm`, `cell_area_scaled_x_inv_r2`.
 
-Identifiers (`event`, `cell_id`, `row_idx`, `col_idx`) and future targets (`aftershock_count`, `label`) are strictly excluded.
+Identifiers (`event`, `cell_id`, `row_idx`, `col_idx`) and future targets (`aftershock_count`, `label`) are excluded.
 
 ---
 
@@ -119,15 +119,15 @@ Identifiers (`event`, `cell_id`, `row_idx`, `col_idx`) and future targets (`afte
    Fitted parameters on the 89 training events: $\beta_0 = 0.4772$, $\alpha = -1.9221$, $d^2 = 0.0446$, $q = 0.9291$.
 
 3. **Calibrated ML Classifier (`src/train_ml.py`):**
-   L2-regularized logistic regression (`l2 = 10.0`) on 20 standardized $T_0$ features, trained via mini-batch Adam (`lr = 0.08`, `beta1 = 0.9`, `beta2 = 0.999`, `batch_size = 8192`, `epochs = 6`, `seed = 42`) with training-only balanced weights (`w_pos = n_neg / n_pos`). Outputs are calibrated via Platt scaling:
+   L2-regularized logistic regression (`l2 = 10.0`) on 20 standardized $T_0$ features, trained via mini-batch Adam (`lr = 0.08`, `beta1 = 0.9`, `beta2 = 0.999`, `batch_size = 8192`, `epochs = 6`, `seed = 42`) with training-only balanced weights (`w_pos = n_neg / n_pos`). Raw logits are calibrated using Platt scaling:
    $$P(Y_{i,c}=1) = \sigma(a \cdot z_{i,c} + b), \qquad a = 0.8250,\; b = -2.8907$$
 
 ---
 
 ## 12. Training and Calibration Methodology
 
-- **Zero test-set leakage:** Standardization (`fit_standardizer`), class weighting, model fitting, and Platt calibration are performed strictly inside the training set.
-- **Event-aware OOF Platt calibration:** Within the 89 training events, events are partitioned into 3 event-grouped inner folds (`n_inner_folds = 3`). Out-of-fold logits are collected on held-out inner-fold events and used to fit `(a, b)` via 1D Newton-IRLS (`l2 = 1e-4`). The final classifier is refit on all 89 training events, and `(a, b)` is applied to test logits.
+- **No test-set leakage:** Standardization (`fit_standardizer`), class weighting, model fitting, and Platt calibration are done inside the training set only.
+- **Event-aware OOF Platt calibration:** Within the 89 training events, events are split into 3 event-grouped inner folds (`n_inner_folds = 3`). Out-of-fold logits are collected on held-out inner-fold events and used to fit `(a, b)` via 1D Newton-IRLS (`l2 = 1e-4`). The final classifier is refit on all 89 training events, and `(a, b)` is applied to test logits.
 
 ---
 
@@ -137,7 +137,7 @@ Identifiers (`event`, `cell_id`, `row_idx`, `col_idx`) and future targets (`afte
   - Train: `89` events (`2000-03-28` to `2016-12-08`, `142,400` cells, `5.1749%` positive prevalence).
   - Test: `29` events (`2016-12-17` to `2024-01-01`, `46,400` cells, `5.4655%` positive prevalence).
 - **Secondary 5-Fold Event-Grouped CV:** Interleaved chronological folds across all `118` events (`24, 24, 24, 23, 23` test events; `0` event overlap).
-- **Uncertainty Estimation:** 95% confidence intervals computed via `100`-resample event-cluster bootstrap (`seed = 42`).
+- **Confidence Intervals:** 95% confidence intervals computed via `100`-resample event-cluster bootstrap (`seed = 42`).
 
 ---
 
@@ -178,7 +178,7 @@ On the chronological test set, the radial baseline and ETAS-inspired spatial ben
 
 ## 15. Dashboard Architecture and Implementation
 
-- **Backend (`src/dashboard_service.py`):** Pure-Python stdlib service handling catalog/split loading, `load_calibrated_ml()` reconstruction, ETAS-inspired parameter loading, deterministic `radial_baseline` fitting, per-event probability/rank calculation, and defensive cell lookup (`get_cell()`).
+- **Backend (`src/dashboard_service.py`):** Python standard-library service handling catalog/split loading, `load_calibrated_ml()` reconstruction, ETAS-inspired parameter loading, deterministic `radial_baseline` fitting, per-event probability/rank calculation, and defensive cell lookup (`get_cell()`).
 - **Frontend (`src/app_v2.py`):** 5-tab Streamlit application (*Overview*, *Explorer & Forecast Map*, *Model Comparison*, *Prediction Analysis*, *Methodology & Limitations*) using `streamlit`, `matplotlib`, and `pandas` without altering `app.py`.
 
 ---
@@ -198,21 +198,21 @@ On the chronological test set, the radial baseline and ETAS-inspired spatial ben
 3. **Missing Source Parameters:** `depth`, `strike`, `dip`, and `rake` are absent from `events.csv` and not fabricated.
 4. **Observation-Window Coverage:** Original USGS query logs/headers were not saved; complete 30-day catalog coverage has not been established for every event (`44` events have last recorded aftershock `< 29.0` days, minimum `12.292` days for `usp000c2ka`).
 5. **ETAS-Inspired Scope:** Not a full space-time ETAS model (no pre-$T_0$ background seismicity rate $\mu$).
-6. **Non-Operational Disclaimer:** Research prototype only; not suitable for operational earthquake forecasting or emergency decisions.
+6. **Non-Operational Disclaimer:** College research prototype only; not suitable for operational earthquake warning or emergency decisions.
 
 ---
 
 ## 18. Future Enhancements
 
-- Integrate real-time $T_0$ focal mechanisms (strike, dip, rake) and hypocentral depth to break radial symmetry legitimately.
-- Incorporate pre-$T_0$ regional seismicity catalogs to support a complete space-time ETAS model with local background rate $\mu(x, y)$.
-- Retain raw API query metadata to verify 30-day observation completeness across all events.
+- Add real-time $T_0$ focal mechanisms (strike, dip, rake) and mainshock depth to move beyond radial symmetry.
+- Include pre-$T_0$ regional seismicity catalogs to support a full space-time ETAS model with local background rate $\mu(x, y)$.
+- Save raw API query metadata so 30-day observation completeness can be verified for every event.
 
 ---
 
 ## 19. Conclusion
 
-By auditing and removing future-strike leakage, row-level splitting, and uncalibrated scoring from the original prototype while preserving the exact 118-earthquake dataset, this project establishes a scientifically rigorous benchmark for spatial aftershock forecasting. The results demonstrate that without fault-plane geometry or depth at $T_0$, simple isotropic radial and ETAS-inspired spatial benchmarks remain competitive with or slightly stronger than higher-dimensional ML interaction models, underscoring the importance of physical features and leak-free evaluation.
+By auditing and removing future-strike leakage, row-level splitting, and uncalibrated scoring from the original prototype while retaining the exact 118-earthquake dataset, this project provides a clean, reproducible comparison of spatial aftershock models. Our results show that when fault-plane geometry and depth are unavailable at $T_0$, simple isotropic radial and ETAS-inspired spatial benchmarks match or slightly outperform higher-dimensional ML interaction models.
 
 ---
 

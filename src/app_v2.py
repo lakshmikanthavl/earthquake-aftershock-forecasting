@@ -31,6 +31,7 @@ st.set_page_config(
     page_title="Earthquake Aftershock Forecasting (v2)",
     page_icon="🌍",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 MODEL_LABELS = {
@@ -115,16 +116,46 @@ def main():
     splits = bundle["splits"]
     eval_report = bundle["eval_report"]
 
-    tabs = st.tabs([
-        "1. Overview",
-        "2. Explorer & Forecast Map",
-        "3. Model Comparison",
-        "4. Prediction Analysis",
-        "5. Methodology & Limitations",
-    ])
+    sections = [
+        "Overview",
+        "Explorer & Forecast Map",
+        "Model Comparison",
+        "Prediction Analysis",
+        "Methodology & Limitations",
+    ]
 
+    # LEFT PANEL: Persistent vertical sidebar navigation & shared controls
+    with st.sidebar:
+        st.header("Aftershock Forecast (v2)")
+        st.caption(
+            f"{splits['total_events']} Earthquakes | "
+            f"{splits['chronological_split']['train']['n_events']} Train / "
+            f"{splits['chronological_split']['test']['n_events']} Test"
+        )
+        section = st.radio("Navigation", sections, key="nav_section")
+        st.divider()
+        ordered_ids = sorted(catalog.keys(), key=lambda k: (-catalog[k]["mag"], catalog[k]["time"]))
+        selected_id = st.selectbox(
+            "Select Earthquake (118 events)",
+            ordered_ids,
+            format_func=lambda k: (
+                f"[{catalog[k]['split_role'].upper()}] M{catalog[k]['mag']:.1f} — {catalog[k]['place']} "
+                f"({catalog[k]['time'][:10]}) [{k}]"
+            ),
+            key="selected_event_id",
+        )
+        model_choice = st.radio(
+            "Forecast Model",
+            list(MODEL_LABELS.keys()),
+            format_func=lambda k: MODEL_LABELS[k],
+            key="selected_model",
+        )
+        st.divider()
+        st.caption("Research prototype only. Not for operational emergency decisions.")
+
+    # RIGHT PANEL: Main dashboard content & visualizations
     # 1. OVERVIEW
-    with tabs[0]:
+    if section == "Overview":
         st.subheader("Project Purpose & Dataset Overview")
         st.write(
             "This dashboard forecasts the spatial probability of M4.0+ aftershocks occurring within 30 days "
@@ -152,16 +183,7 @@ def main():
         )
 
     # 2. EARTHQUAKE EXPLORER & FORECAST MAP
-    with tabs[1]:
-        ordered_ids = sorted(catalog.keys(), key=lambda k: (-catalog[k]["mag"], catalog[k]["time"]))
-        selected_id = st.selectbox(
-            "Select Earthquake (118 events)",
-            ordered_ids,
-            format_func=lambda k: (
-                f"[{catalog[k]['split_role'].upper()}] M{catalog[k]['mag']:.1f} — {catalog[k]['place']} "
-                f"({catalog[k]['time'][:10]}) [{k}]"
-            ),
-        )
+    elif section == "Explorer & Forecast Map":
         ev = catalog[selected_id]
 
         m1, m2, m3, m4, m5 = st.columns(5)
@@ -182,12 +204,6 @@ def main():
         )
 
         grid_data = _cached_event_grid(selected_id)
-        model_choice = st.radio(
-            "Select Forecast Model for Heatmap",
-            list(MODEL_LABELS.keys()),
-            format_func=lambda k: MODEL_LABELS[k],
-            horizontal=True,
-        )
 
         col_l, col_r = st.columns(2)
         with col_l:
@@ -214,7 +230,7 @@ def main():
         cc5.metric("Observed Aftershocks", f"{cell['aftershock_count']} (label={cell['label']})")
 
     # 3. MODEL COMPARISON
-    with tabs[2]:
+    elif section == "Model Comparison":
         st.subheader("Chronological Test-Set Comparison (29 Held-Out Events, 46,400 Cells)")
         st.caption("ROC-AUC measures ranking discrimination across thresholds and is NOT classification accuracy.")
         chrono = eval_report["chronological_holdout"]["evaluation"]["models"]
@@ -257,7 +273,7 @@ def main():
         st.dataframe(pd.DataFrame(rows_cv), use_container_width=True, hide_index=True)
 
     # 4. PREDICTION ANALYSIS
-    with tabs[3]:
+    elif section == "Prediction Analysis":
         grid_data = _cached_event_grid(selected_id)
         st.subheader(f"Prediction Analysis for {selected_id}")
         st.write(
@@ -265,21 +281,15 @@ def main():
             "whereas `aftershock_count` is the observed integer count of M4.0+ aftershocks in that cell. "
             "Cell ranking orders all 1,600 cells from highest to lowest predicted probability."
         )
-        analysis_model = st.selectbox(
-            "Model for Distribution & Top-Ranked Cells",
-            list(MODEL_LABELS.keys()),
-            format_func=lambda k: MODEL_LABELS[k],
-            key="analysis_model",
-        )
-        pcol = MODEL_PROB_COL[analysis_model]
-        rcol = MODEL_RANK_COL[analysis_model]
+        pcol = MODEL_PROB_COL[model_choice]
+        rcol = MODEL_RANK_COL[model_choice]
 
         probs = [r[pcol] for r in grid_data["rows"]]
         fig, ax = plt.subplots(figsize=(7, 3.2))
         ax.hist(probs, bins=25, color="#1D3557", edgecolor="white")
         ax.set_xlabel("Predicted Probability")
         ax.set_ylabel("Number of Grid Cells")
-        ax.set_title(f"Predicted Probability Distribution ({MODEL_LABELS[analysis_model]})")
+        ax.set_title(f"Predicted Probability Distribution ({MODEL_LABELS[model_choice]})")
         fig.tight_layout()
         st.pyplot(fig)
 
@@ -302,7 +312,7 @@ def main():
         st.dataframe(df_top, use_container_width=True, hide_index=True)
 
     # 5. METHODOLOGY & LIMITATIONS
-    with tabs[4]:
+    elif section == "Methodology & Limitations":
         st.subheader("Methodology")
         st.markdown(
             "- **Data Source**: 118 selected earthquakes from M7.0+ USGS candidates (2000–2024; realized selected magnitudes M7.5–M9.1).\n"
